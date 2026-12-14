@@ -4,6 +4,7 @@
 Cliente cola o endereço do site e recebe o relatório com nota,
 sem terminal. Rode: python3 painel.py  →  http://localhost:5001
 """
+import os
 import sqlite3
 from datetime import datetime
 
@@ -96,6 +97,20 @@ PAGINA = """<!DOCTYPE html>
       <p>Cada problema explicado sem tecniquês, com o passo pra corrigir.</p></div>
     <div class="card"><b><span>03</span> Relatório pronto</b>
       <p>Baixe o relatório completo e mande pra quem cuida do seu site.</p></div>
+  </div>
+  <h2 style="font-size:26px;margin:52px 0 6px;text-align:center">Planos</h2>
+  <p style="color:#9aa5b5;text-align:center">Comece grátis. Pague só pelo monitoramento.</p>
+  <div class="cards">
+    <div class="card"><b>Análise avulsa</b>
+      <p style="font-size:30px;color:#fff;font-weight:800;margin:6px 0">Grátis</p>
+      <p>Nota de risco, problemas e correções na hora, com relatório pra baixar.</p></div>
+    <div class="card" style="border-color:#e61e28;box-shadow:0 0 30px rgba(230,30,40,.25)">
+      <b>Monitoramento <span>· recomendado</span></b>
+      <p style="font-size:30px;color:#fff;font-weight:800;margin:6px 0">R$ 29<span style="font-size:15px;color:#9aa5b5">/mês</span></p>
+      <p>Verificação semanal do seu site, alerta de certificado vencendo e relatório mensal.</p></div>
+    <div class="card"><b>Consultoria</b>
+      <p style="font-size:30px;color:#fff;font-weight:800;margin:6px 0">Sob consulta</p>
+      <p>Correção dos problemas encontrados e orientação pra sua equipe.</p></div>
   </div>
   <p class="rodape">Análise automática de configurações públicas.
      Não substitui um teste de invasão completo.<br>
@@ -221,5 +236,6 @@ def historico():
 
 
 if __name__ == "__main__":
-    print("WebCheck Pro em http://localhost:5001  (Ctrl+C para parar)")
-    app.run(host="127.0.0.1", port=5001)
+    porta = int(os.environ.get("PORT", "5001"))
+    print(f"WebCheck Pro em http://localhost:{porta}  (Ctrl+C para parar)")
+    app.run(host="0.0.0.0", port=porta)
