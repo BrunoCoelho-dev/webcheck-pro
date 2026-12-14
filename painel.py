@@ -107,10 +107,12 @@ PAGINA = """<!DOCTYPE html>
     <div class="card" style="border-color:#e61e28;box-shadow:0 0 30px rgba(230,30,40,.25)">
       <b>Monitoramento <span>· recomendado</span></b>
       <p style="font-size:30px;color:#fff;font-weight:800;margin:6px 0">R$ 29<span style="font-size:15px;color:#9aa5b5">/mês</span></p>
-      <p>Verificação semanal do seu site, alerta de certificado vencendo e relatório mensal.</p></div>
+      <p>Verificação semanal do seu site, alerta de certificado vencendo e relatório mensal.</p><a href="https://wa.me/5534996779760?text=Ol%C3%A1%20Bruno!%20Quero%20o%20plano%20Monitoramento%20do%20WebCheck%20Pro." target="_blank"
+      style="display:block;text-align:center;margin-top:16px;background:linear-gradient(135deg,#ff2a35,#b80f18);color:#fff;padding:13px;border-radius:12px;text-decoration:none;font-weight:700">Quero este plano</a></div>
     <div class="card"><b>Consultoria</b>
       <p style="font-size:30px;color:#fff;font-weight:800;margin:6px 0">Sob consulta</p>
-      <p>Correção dos problemas encontrados e orientação pra sua equipe.</p></div>
+      <p>Correção dos problemas encontrados e orientação pra sua equipe.</p><a href="https://wa.me/5534996779760?text=Ol%C3%A1%20Bruno!%20Quero%20saber%20sobre%20a%20Consultoria%20do%20WebCheck%20Pro." target="_blank"
+      style="display:block;text-align:center;margin-top:16px;background:linear-gradient(135deg,#ff2a35,#b80f18);color:#fff;padding:13px;border-radius:12px;text-decoration:none;font-weight:700">Quero este plano</a></div>
   </div>
   <p class="rodape">Análise automática de configurações públicas.
      Não substitui um teste de invasão completo.<br>
