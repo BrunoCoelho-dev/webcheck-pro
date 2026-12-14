@@ -19,6 +19,29 @@ app = Flask(__name__)
 BANCO = "historico.db"
 
 
+@app.after_request
+def cabecalhos_seguranca(resposta):
+    """O WebCheck Pro passa no próprio teste: envia os 6 cabeçalhos
+    que a ferramenta cobra dos sites analisados."""
+    resposta.headers["Strict-Transport-Security"] = (
+        "max-age=31536000; includeSubDomains")
+    resposta.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'self'; "
+        "base-uri 'self'; "
+        "form-action 'self'")
+    resposta.headers["X-Frame-Options"] = "SAMEORIGIN"
+    resposta.headers["X-Content-Type-Options"] = "nosniff"
+    resposta.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resposta.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=()")
+    return resposta
+
+
 def banco():
     con = sqlite3.connect(BANCO)
     con.execute("""CREATE TABLE IF NOT EXISTS analises (
