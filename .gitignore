@@ -1,3 +1,4 @@
 scanner
 relatorio-*.html
 __pycache__/
+historico.db
