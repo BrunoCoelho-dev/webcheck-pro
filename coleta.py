@@ -103,6 +103,17 @@ def analisar_cabecalhos(resposta) -> list:
             "descricao": descricao,
             "correcao": None if presente else correcao,
         })
+    csp = resposta.headers.get("Content-Security-Policy", "")
+    if csp and ("'unsafe-inline'" in csp or "'unsafe-eval'" in csp):
+        achados.append({
+            "item": "CSP permite script inline",
+            "status": "fraco", "gravidade": "media",
+            "descricao": "A política de segurança existe, mas permite "
+                         "scripts embutidos na página ('unsafe-inline'), "
+                         "o que reduz a proteção contra XSS.",
+            "correcao": "Mover scripts para arquivos próprios e remover "
+                        "'unsafe-inline'/'unsafe-eval' da CSP.",
+        })
     servidor = resposta.headers.get("Server", "")
     if servidor and any(c.isdigit() for c in servidor):
         achados.append({
