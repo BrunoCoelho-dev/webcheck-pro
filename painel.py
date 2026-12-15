@@ -5,8 +5,13 @@ Cliente cola o endereço do site e recebe o relatório com nota,
 sem terminal. Rode: python3 painel.py  →  http://localhost:5001
 """
 import os
+import re
+import secrets
 import sqlite3
+import time
+from collections import defaultdict, deque
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from urllib.parse import urlparse
 
@@ -43,12 +48,57 @@ def cabecalhos_seguranca(resposta):
 
 
 def banco():
-    con = sqlite3.connect(BANCO)
+    con = sqlite3.connect(BANCO, timeout=10)
     con.execute("""CREATE TABLE IF NOT EXISTS analises (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         url TEXT, nota INTEGER, conceito TEXT, problemas INTEGER,
-        quando TEXT)""")
+        quando TEXT, dono TEXT)""")
+    colunas = [c[1] for c in con.execute("PRAGMA table_info(analises)")]
+    if "dono" not in colunas:  # banco antigo, sem dono: linhas velhas
+        con.execute("ALTER TABLE analises ADD COLUMN dono TEXT")
     return con
+
+
+# --- histórico privado -------------------------------------------------
+# Antes, /historico devolvia as últimas análises de TODO MUNDO para
+# qualquer visitante: quem testasse a própria loja aparecia na página
+# de todo o grupo. Agora cada navegador tem um código próprio
+# (cookie) e só enxerga as análises dele.
+def dono_atual():
+    dono = request.cookies.get("wc_dono", "")
+    return dono if re.fullmatch(r"[0-9a-f]{32}", dono or "") else None
+
+
+def garantir_dono(resposta):
+    dono = dono_atual()
+    if not dono:
+        dono = secrets.token_hex(16)
+        seguro = (request.is_secure or
+                  request.headers.get("X-Forwarded-Proto") == "https")
+        resposta.set_cookie("wc_dono", dono, max_age=60 * 60 * 24 * 180,
+                            httponly=True, samesite="Lax", secure=seguro)
+    return dono
+
+
+# --- limite de uso -----------------------------------------------------
+# Sem limite, uma pessoa só consegue travar o plano gratuito pedindo
+# análises sem parar. 10 a cada 10 minutos por endereço é folgado
+# para uso normal (com 2 trabalhadores, o teto real fica ~o dobro).
+LIMITE, JANELA = 10, 600
+_usos = defaultdict(deque)
+
+
+def dentro_do_limite() -> bool:
+    ip = (request.headers.get("X-Forwarded-For", "")
+          .split(",")[0].strip() or request.remote_addr or "?")
+    agora = time.monotonic()
+    fila = _usos[ip]
+    while fila and agora - fila[0] > JANELA:
+        fila.popleft()
+    if len(fila) >= LIMITE:
+        return False
+    fila.append(agora)
+    return True
 
 PAGINA = """<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8">
@@ -141,6 +191,8 @@ PAGINA = """<!DOCTYPE html>
      Não substitui um teste de invasão completo.<br>
      <b style="color:#e8ecf2">WebCheck Pro</b> · feito por Bruno Moraes — segurança ofensiva</p>
 <script>
+const esc = v => String(v ?? '').replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const form = document.getElementById('form');
 const resultado = document.getElementById('resultado');
 const botao = document.getElementById('botao');
@@ -155,19 +207,20 @@ form.addEventListener('submit', async e => {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({url})});
     const d = await r.json();
-    if (d.erro) { resultado.innerHTML = '<div class="achado alta"><b>Não consegui analisar</b><p>' + d.erro + '</p></div>'; return; }
+    if (d.erro) { resultado.innerHTML = '<div class="achado alta"><b>Não consegui analisar</b><p>' + esc(d.erro) + '</p></div>'; return; }
     const cor = d.nota >= 80 ? '#3ddc84' : d.nota >= 60 ? '#f5a623' : '#e61e28';
     let html = '<div class="nota-box"><div class="nota" style="color:' + cor + '">' + d.nota +
-      '</div><div><div class="conceito">Conceito ' + d.conceito + ' — ' + d.risco + '</div>' +
-      '<div class="meta">' + d.host + '<br>HTTPS: ' + (d.https ? 'sim' : 'NÃO') +
-      ' · TLS: ' + (d.tls.versao || '-') + ' · certificado até ' + (d.tls.valido_ate || '-') +
-      ' (' + (d.tls.dias_restantes ?? '-') + ' dias)</div></div></div>';
+      '</div><div><div class="conceito">Conceito ' + esc(d.conceito) + ' — ' + esc(d.risco) + '</div>' +
+      '<div class="meta">' + esc(d.host) + '<br>HTTPS: ' + (d.https ? 'sim' : 'NÃO') +
+      ' · TLS: ' + esc(d.tls.versao || '-') + ' · certificado até ' + esc(d.tls.valido_ate || '-') +
+      ' (' + esc(d.tls.dias_restantes ?? '-') + ' dias)</div></div></div>';
     if (!d.achados.length) html += '<div class="achado"><b>Nenhum problema encontrado</b><p>Configurações básicas em dia.</p></div>';
     for (const a of d.achados) {
-      html += '<div class="achado ' + a.gravidade + '"><b>' + a.item + '</b>' +
-        '<span class="selo">' + a.gravidade.toUpperCase() + '</span>' +
-        '<p>' + a.descricao + '</p>' +
-        (a.correcao ? '<p class="correcao"><b>Como corrigir:</b> ' + a.correcao + '</p>' : '') + '</div>';
+      const grav = ['alta','media','baixa'].includes(a.gravidade) ? a.gravidade : 'baixa';
+      html += '<div class="achado ' + grav + '"><b>' + esc(a.item) + '</b>' +
+        '<span class="selo">' + esc(a.gravidade.toUpperCase()) + '</span>' +
+        '<p>' + esc(a.descricao) + '</p>' +
+        (a.correcao ? '<p class="correcao"><b>Como corrigir:</b> ' + esc(a.correcao) + '</p>' : '') + '</div>';
     }
     html += '<a href="/relatorio?url=' + encodeURIComponent(url) +
       '" style="display:inline-block;margin-top:18px;background:#10141f;border:1px solid #e61e28;color:#fff;padding:14px 24px;border-radius:14px;text-decoration:none;font-weight:700">Baixar relatório</a>';
@@ -185,9 +238,9 @@ async function carregarHistorico() {
   for (const a of d) {
     const cor = a.nota >= 80 ? '#3ddc84' : a.nota >= 60 ? '#f5a623' : '#e61e28';
     html += '<div class="achado" style="display:flex;justify-content:space-between;align-items:center">' +
-      '<div><b>' + a.url + '</b><p>' + a.quando + ' · ' + a.problemas + ' problema(s)</p></div>' +
-      '<div style="font-size:30px;font-weight:800;color:' + cor + '">' + a.nota +
-      '<span style="font-size:15px"> ' + a.conceito + '</span></div></div>';
+      '<div><b>' + esc(a.url) + '</b><p>' + esc(a.quando) + ' · ' + esc(a.problemas) + ' problema(s)</p></div>' +
+      '<div style="font-size:30px;font-weight:800;color:' + cor + '">' + esc(a.nota) +
+      '<span style="font-size:15px"> ' + esc(a.conceito) + '</span></div></div>';
   }
   document.getElementById('historico').innerHTML = html;
 }
@@ -205,21 +258,20 @@ def analisar():
     url = (request.get_json(silent=True) or {}).get("url", "").strip()
     if not url:
         return jsonify({"erro": "Informe o endereço do site."}), 400
+    if not dentro_do_limite():
+        return jsonify({"erro": "Muitas análises seguidas. "
+                                 "Espera uns minutos e tenta de novo."}), 429
     try:
         resultado = coleta.analisar(url)
+    except coleta.UrlBloqueada as erro:
+        return jsonify({"erro": str(erro)}), 400
     except Exception:
         return jsonify({"erro": "Não consegui acessar esse site. "
                                  "Confira o endereço e tente de novo."}), 400
     achados = relatorio.montar_achados(resultado, [])
     nota = relatorio.calcular_nota(achados)
     letra, risco = relatorio.conceito(nota)
-    con = banco()
-    con.execute("INSERT INTO analises (url, nota, conceito, problemas, quando)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (urlparse(resultado["url_final"]).hostname or resultado["url_final"], nota, letra, len(achados),
-                 datetime.now().strftime("%d/%m/%Y %H:%M")))
-    con.commit(); con.close()
-    return jsonify({
+    resposta = jsonify({
         "url_final": resultado["url_final"],
         "host": urlparse(resultado["url_final"]).hostname or resultado["url_final"],
         "https": resultado["https"],
@@ -229,6 +281,17 @@ def analisar():
         "conceito": letra,
         "risco": risco,
     })
+    dono = garantir_dono(resposta)
+    con = banco()
+    con.execute("INSERT INTO analises"
+                " (url, nota, conceito, problemas, quando, dono)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (urlparse(resultado["url_final"]).hostname
+                 or resultado["url_final"], nota, letra, len(achados),
+                 datetime.now(ZoneInfo("America/Sao_Paulo"))
+                 .strftime("%d/%m/%Y %H:%M"), dono))
+    con.commit(); con.close()
+    return resposta
 
 
 @app.route("/relatorio")
@@ -236,24 +299,32 @@ def baixar_relatorio():
     url = request.args.get("url", "").strip()
     if not url:
         return "Informe o site.", 400
+    if not dentro_do_limite():
+        return "Muitas análises seguidas. Espera uns minutos.", 429
     try:
         resultado = coleta.analisar(url)
+    except coleta.UrlBloqueada as erro:
+        return str(erro), 400
     except Exception:
         return "Não consegui acessar esse site.", 400
     achados = relatorio.montar_achados(resultado, [])
     nota = relatorio.calcular_nota(achados)
     pagina = relatorio.gerar_html(resultado, [], achados, nota)
-    host = urlparse(resultado["url_final"]).hostname or "site"
+    host = re.sub(r"[^a-zA-Z0-9.-]", "_",
+                  urlparse(resultado["url_final"]).hostname or "site")
     return Response(pagina, mimetype="text/html", headers={
         "Content-Disposition": f"attachment; filename=relatorio-{host}.html"})
 
 
 @app.route("/historico")
 def historico():
+    dono = dono_atual()
+    if not dono:
+        return jsonify([])
     con = banco()
     linhas = con.execute(
         "SELECT url, nota, conceito, problemas, quando FROM analises"
-        " ORDER BY id DESC LIMIT 20").fetchall()
+        " WHERE dono = ? ORDER BY id DESC LIMIT 20", (dono,)).fetchall()
     con.close()
     return jsonify([{"url": u, "nota": n, "conceito": c,
                      "problemas": p, "quando": q}

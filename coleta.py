@@ -7,12 +7,13 @@ em linguagem simples.
 
 Uso: python3 coleta.py https://exemplo.com.br
 """
+import ipaddress
 import json
 import socket
 import ssl
 import sys
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -38,6 +39,59 @@ CABECALHOS = [
 ]
 
 
+class UrlBloqueada(ValueError):
+    """Endereço que a ferramenta pública não deve acessar."""
+
+
+def _host_publico(host: str) -> bool:
+    """True só se TODOS os IPs do host forem públicos (globais).
+
+    Bloqueia loopback, rede privada, link-local (incl. o endereço de
+    metadados de nuvem 169.254.169.254), CGNAT, multicast e reservados.
+    Sem isso, qualquer visitante poderia usar o servidor do WebCheck
+    para sondar endereços internos (SSRF).
+    """
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        ip = info[4][0]
+        try:
+            if not ipaddress.ip_address(ip).is_global:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def validar_url(url: str) -> str:
+    """Valida esquema, porta e destino; devolve a URL normalizada."""
+    url = (url or "").strip()
+    if "://" not in url:
+        url = "https://" + url
+    partes = urlparse(url)
+    if partes.scheme not in ("http", "https"):
+        raise UrlBloqueada("Só analiso endereços http ou https.")
+    if partes.username or partes.password:
+        raise UrlBloqueada("Endereço com usuário/senha não é aceito.")
+    host = partes.hostname
+    if not host:
+        raise UrlBloqueada("Informe o endereço do site.")
+    try:
+        porta = partes.port
+    except ValueError:
+        raise UrlBloqueada("Porta inválida no endereço.")
+    if porta not in (None, 80, 443):
+        raise UrlBloqueada("Só analiso sites nas portas 80 e 443.")
+    if not _host_publico(host):
+        raise UrlBloqueada(
+            "Esse endereço não é um site público acessível.")
+    return url
+
+
 def analisar_cabecalhos(resposta) -> list:
     achados = []
     for nome, gravidade, descricao, correcao in CABECALHOS:
@@ -61,6 +115,8 @@ def analisar_cabecalhos(resposta) -> list:
 
 
 def analisar_tls(host: str) -> dict:
+    if not host or not _host_publico(host):
+        return {"erro": "host não público"}
     contexto = ssl.create_default_context()
     try:
         with socket.create_connection((host, 443), timeout=8) as sock:
@@ -77,20 +133,33 @@ def analisar_tls(host: str) -> dict:
 
 
 def analisar(url: str) -> dict:
-    if not url.startswith("http"):
-        url = "https://" + url
-    host = urlparse(url).hostname
-    resposta = requests.get(url, timeout=15, allow_redirects=True,
-                            headers={"User-Agent": "WebCheckPro/0.2"})
-    resultado = {
-        "url": url,
-        "url_final": resposta.url,
-        "status_http": resposta.status_code,
-        "https": resposta.url.startswith("https://"),
-        "cabecalhos": analisar_cabecalhos(resposta),
-        "tls": analisar_tls(host) if host else {},
-    }
-    return resultado
+    url = validar_url(url)
+    atual = url
+    # Redirecionamentos na mão: cada destino é revalidado, para um
+    # site público não redirecionar a ferramenta para um endereço
+    # interno. stream=True + close() = só os cabeçalhos são lidos;
+    # o corpo da página (que pode ser gigante) nunca é baixado.
+    for _ in range(6):
+        resposta = requests.get(
+            atual, timeout=(5, 10), allow_redirects=False, stream=True,
+            headers={"User-Agent": "WebCheckPro/0.3"})
+        try:
+            destino = resposta.headers.get("Location", "")
+            if resposta.status_code in (301, 302, 303, 307, 308) and destino:
+                atual = validar_url(urljoin(atual, destino))
+                continue
+            host = urlparse(atual).hostname
+            return {
+                "url": url,
+                "url_final": atual,
+                "status_http": resposta.status_code,
+                "https": atual.startswith("https://"),
+                "cabecalhos": analisar_cabecalhos(resposta),
+                "tls": analisar_tls(host) if host else {},
+            }
+        finally:
+            resposta.close()
+    raise UrlBloqueada("Redirecionamentos demais nesse endereço.")
 
 
 def main():
